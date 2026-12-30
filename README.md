@@ -92,7 +92,7 @@ The programs come from Stack Overflow and similar sites, not from attackers. The
 - A program can behave on the copy and misbehave later, for example by waiting for a date.
 - A program can depend on something that is different on the copy. `find . -inum 1234 -delete` deletes whichever file has that number on the disk, so on the copy it may delete nothing and look clean. In my test the watch stopped it before the delete, but the trial had let it through.
 - A program that needs the internet, or that works with threads, can't be tried, so it never runs.
-- The wall alone doesn't stop UDP, reading outside the folder, or changing the rights of a file outside it. During a trial and under watch the recorder does, but a program that WillGate calls OK only has the wall.
+- The wall alone doesn't stop UDP, reading outside the folder, or changing the rights of a file outside it. During a trial and under full watch the recorder does. A program that WillGate calls OK gets no trial, only the wall and a light watch. The light watch stops it from reading in people's folders and from changing rights, but not from sending UDP. It also doesn't check that the program sticks to what WillGate read. A stronger wall and that check come after v0.5's other parts.
 - It doesn't read the conversation and doesn't know why the agent wants something.
 - It looks at one program at a time, not at a plan spread over several.
 - Nobody independent has tried to break it yet. The tricks in the table above are from my own tests, written with the same AI that wrote the code.
