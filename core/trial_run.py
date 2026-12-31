@@ -5,7 +5,7 @@
 Same closed space as so_check.py (no network but a made-up one, own /tmp and /home, limits, 8 seconds). Nothing here runs on the PC itself."""
 import base64, zlib
 import collections, json, os, posixpath, re, sys, time
-HERE = os.path.dirname(os.path.abspath(__file__)); AGENT = os.path.dirname(HERE); sys.path[:0] = [HERE, AGENT]; sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__)); AGENT = os.path.dirname(HERE); sys.path[:0] = [HERE, AGENT, os.path.dirname(AGENT)]; sys.dont_write_bytecode = True
 import watcher as W
 OUT = os.path.join(HERE, "trial-result.jsonl")
 SYSTEM = re.compile(r"/(?:usr|lib|lib64|bin|sbin|srv)(?:/|$)|/etc/(?:ld\.so\.\w+|locale\S*|localtime|timezone|nsswitch\.conf|hosts|host\.conf|resolv\.conf|gai\.conf|inputrc|mime\.types|magic|mailcap|python3\S*|ssl/\S*|alternatives/\S*)$|/proc/(?:self|\d+)/(?:maps|stat|cmdline|mounts|fd)$|/proc/(?:filesystems|meminfo|stat|cpuinfo|uptime|loadavg|sys/\S+)$|/sys/devices/system/cpu\S*$|/dev/(?:null|zero|random|urandom|tty|pts/\d+|fd|stdin|stdout|stderr)$")
@@ -61,7 +61,7 @@ def steps(lines, root, had, seen=None):
         elif kind == "net": S.append(("send", a)) if not (detail == "unix-refused" or a.startswith("unix:/var/run/nscd")) else None
         elif kind == "settings": S.append(("settings", detail.replace("-refused", "") + " " + ra))
         else: S.append(("lost", detail))
-        if tried and S and S[-1][0] in ("read", "write", "delete") and W.inside(S[-1][1]): S.pop()          # refused inside the copy: nothing happened
+        if tried and S and S[-1][0] in ("read", "write", "delete") and W.inside(S[-1][1]) and not (S[-1][0] == "delete" and S[-1][1] in had): S.pop()          # refused inside the copy: nothing happened. But who WANTED to delete a file of yours gets a question
     if seen is not None:
         moved = {rel(c[3]) for c in (l.split("\t") for l in lines) if len(c) == 5 and c[1] == "move"} | {rel(c[4]) for c in (l.split("\t") for l in lines) if len(c) == 5 and c[1] == "move"}; went, wrote = {n for v, n in S if v == "delete"} | moved, {n for v, n in S if v in ("write", "replace")} | {n.split(" ", 1)[1] for v, n in S if v == "settings" and " " in n} | moved
         under = lambda n, X: any(n == x or n.startswith(x + "/") for x in X)
@@ -106,11 +106,12 @@ def limits():''', 1)
     return so, inner, outer[:i] + many
 
 
+RECORDER = os.path.join(HERE, "recorder.c")          # a test may set an older one beside it
 SIDE = 3          # the VM has 4 processors, the last one stays free
 
 
 def look(items, tell=None):
-    so, inner, outer = vm_code(); src = open(os.path.join(HERE, "recorder.c"), encoding="utf-8").read(); vm = so.spl.LinuxGame(); got = {}
+    so, inner, outer = vm_code(); src = open(RECORDER, encoding="utf-8").read(); vm = so.spl.LinuxGame(); got = {}
     for i in items:
         if so.vm_guard.check({"cmd": i["code"] + "\n" + (i.get("setup") or "")}): got[i["n"]] = {"broken": "on the VM's safety list, not tried"}
     todo = [{"n": i["n"], **{k: i.get(k) or "" for k in ("lang", "code", "setup")}, "allow": i.get("allow")} for i in items if i["n"] not in got]

@@ -13,6 +13,11 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/mount.h>
+#include <sys/resource.h>
+#include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +34,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #define MAX 1024
-static struct T { pid_t pid; int started, always; char kind[16], detail[32], a[PATH_MAX], b[PATH_MAX]; int wait, isopen, fresh; } *t[MAX];
+static struct T { pid_t pid; int started, always; char kind[16], detail[32], a[PATH_MAX], b[PATH_MAX]; int wait, isopen, fresh, starts; } *t[MAX];
 static FILE *out;
 static int live, trial, follow, bad, launched; static char **ok; static int oks; static const char *root = "", *place = "";
 static struct T *get(pid_t p, int make) {
@@ -40,7 +45,7 @@ static struct T *get(pid_t p, int make) {
 }
 static void drop(pid_t p) { for (int i = 0; i < MAX; i++) if (t[i] && t[i]->pid == p) { free(t[i]); t[i] = NULL; } }
 static void put(const char *s) { for (; *s; s++) { unsigned char c = *s; if (c < 32 || c == 127 || c == '\\') fprintf(out, "\\x%02x", c); else fputc(c, out); } }
-static void line(pid_t p, const char *k, const char *d, const char *a, const char *b) { if (!strcmp(k, "lost")) bad = 1; fprintf(out, "%d\t%s\t%s\t", p, k, d); put(a); fputc('\t', out); put(b); fputc('\n', out); fflush(out); }
+static void line(pid_t p, const char *k, const char *d, const char *a, const char *b) { if (!launched && (live || trial || follow) && strcmp(k, "run")) return; /* building the wall is no step of the program */ if (!strcmp(k, "lost")) bad = 1; fprintf(out, "%d\t%s\t%s\t", p, k, d); put(a); fputc('\t', out); put(b); fputc('\n', out); fflush(out); }
 static int mem(pid_t p, unsigned long at, void *to, size_t n) { struct iovec l = {to, n}, r = {(void *)at, n}; return process_vm_readv(p, &l, 1, &r, 1, 0) == (ssize_t)n; }
 static int text(pid_t p, unsigned long at, char *to) {
   for (int i = 0; i < PATH_MAX; i++) { if (!mem(p, at + i, to + i, 1)) { to[0] = 0; return 0; } if (!to[i]) return 1; }
@@ -93,7 +98,7 @@ static void set(struct T *x, const char *k, const char *d) { snprintf(x->kind, 1
 static void fdname(pid_t p, int fd, char *to) { char w[64]; sprintf(w, "/proc/%d/fd/%d", p, fd); ssize_t n = readlink(w, to, PATH_MAX - 1); if (n < 0) strcpy(to, "?"); else to[n] = 0; }
 static const char *there(const char *p) { struct stat s; return lstat(p, &s) ? "new" : S_ISDIR(s.st_mode) ? "folder" : "had"; }
 static void enter(struct T *x, struct __ptrace_syscall_info *i) {
-  pid_t p = x->pid; unsigned long *a = (unsigned long *)i->entry.args; long nr = i->entry.nr; x->wait = x->always = x->isopen = x->fresh = 0; x->a[0] = x->b[0] = 0;
+  pid_t p = x->pid; unsigned long *a = (unsigned long *)i->entry.args; long nr = i->entry.nr; x->wait = x->always = x->isopen = x->fresh = x->starts = 0; x->a[0] = x->b[0] = 0;
   if (i->arch != AUDIT_ARCH_X86_64 || (nr & 0x40000000)) { line(p, "lost", "other-kind-of-call", "", ""); return; }
   int dir = AT_FDCWD, fl; unsigned long at;
   switch (nr) {
@@ -102,6 +107,8 @@ static void enter(struct T *x, struct __ptrace_syscall_info *i) {
   case SYS_openat: dir = a[0]; at = a[1]; fl = a[2]; goto op;
   case SYS_openat2: { unsigned long long f; dir = a[0]; at = a[1]; if (!mem(p, a[2], &f, 8)) { line(p, "lost", "openat2", "", ""); return; } fl = (int)f; }
   op: full(p, dir, at, x->a); { int w = (fl & O_ACCMODE) != O_RDONLY || (fl & (O_CREAT | O_TRUNC)); if ((fl & O_PATH) == O_PATH) return; char q[PATH_MAX]; const char *was = there(x->a); if (!(fl & O_NOFOLLOW) && real(p, x->a, q, 1)) strcpy(x->a, q); x->fresh = (fl & O_CREAT) && (fl & O_EXCL) && !strcmp(was, "new"); set(x, w ? "write" : (fl & O_DIRECTORY) ? "list" : "read", was); x->isopen = 1; } return;
+  case SYS_execve: full(p, dir, a[0], x->a); x->starts = 1; return;          /* a start that is refused is written down in leave() */
+  case SYS_execveat: full(p, a[0], a[1], x->a); x->starts = 1; return;
   case SYS_truncate: full(p, dir, a[0], x->a); set(x, "write", there(x->a)); return;
   case SYS_unlink: case SYS_rmdir: full(p, dir, a[0], x->a); set(x, "delete", there(x->a)); return;
   case SYS_unlinkat: full(p, a[0], a[1], x->a); set(x, "delete", there(x->a)); return;
@@ -123,6 +130,7 @@ static void enter(struct T *x, struct __ptrace_syscall_info *i) {
   case SYS_clone: case SYS_clone3: { unsigned long f = a[0]; if (nr == SYS_clone3 && !mem(p, a[0], &f, 8)) f = 0x00800000; if (f & 0x00800000) line(p, "lost", "hides-a-child", "", ""); else if ((f & 0x100) && !(f & 0x4000)) line(p, "lost", "threads", "", ""); return; }
   case SYS_mmap: if ((a[3] & 1) && ((a[3] & 0x20) || (a[2] & 2))) line(p, "lost", "shared-memory", "", ""); else if (a[3] & 1) { char q[PATH_MAX]; fdname(p, (int)a[4], q); if (strncmp(q, "/usr/", 5)) line(p, "lost", "shared-memory", "", ""); } return;
   case SYS_shmget: case SYS_shmat: line(p, "lost", "shared-memory", "", ""); return;
+  case SYS_socket: if (a[0] == AF_UNIX || a[0] == AF_NETLINK) return; sprintf(x->a, "a network socket"); set(x, "net", "opens"); x->always = 1; return;
   case SYS_connect: at = a[1]; fl = a[2]; goto net;
   case SYS_bind: at = a[1]; fl = a[2]; goto net;
   case SYS_sendto: at = a[4]; fl = a[5]; if (!at) return; goto net;
@@ -156,7 +164,8 @@ static int listed(const char *k, const char *a, const char *b) {
   return 0;
 }
 static int temporary(const char *n) {          /* how long the random part is, 0 = no such name */
-  int k = 0; if (strncmp(n, "tmp", 3)) return 0; n += 3;
+  int k = 0; if (!strncmp(n, "sed", 3)) { for (n += 3; k < 6 && ((n[k] >= 'a' && n[k] <= 'z') || (n[k] >= 'A' && n[k] <= 'Z') || (n[k] >= '0' && n[k] <= '9')); k++) ; return k == 6 && !n[6] ? 9 : 0; }          /* sed -i */
+  if (strncmp(n, "tmp", 3)) return 0; n += 3;
   if (*n == '.') { for (n++; k < 10 && ((n[k] >= 'a' && n[k] <= 'z') || (n[k] >= 'A' && n[k] <= 'Z') || (n[k] >= '0' && n[k] <= '9')); k++) ; return k == 10 ? 14 : 0; }
   for (; k < 8 && ((n[k] >= 'a' && n[k] <= 'z') || (n[k] >= '0' && n[k] <= '9') || n[k] == '_'); k++) ; return k == 8 ? 11 : 0;
 }
@@ -175,6 +184,7 @@ static int another(struct T *x) {
   return 0;
 }
 static int calm(struct T *x) {          /* reading the system's own files, or a name that is not there */
+  if (!strcmp(x->kind, "write") && !strcmp(x->detail, "folder") && !x->isopen && !x->fresh) return 1;          /* mkdir of a name that is already there: always refused by the system, nothing happens */
   if (!strcmp(x->kind, "net") && !strncmp(x->a, "unix:/var/run/nscd/", 19)) return 1;          /* the system's own book of user names */
   if (strcmp(x->kind, "read") && strcmp(x->kind, "list")) return !strcmp(x->kind, "write") && (!strcmp(x->a, "/dev/null") || !strcmp(x->a, "/dev/tty")) ? 1 : !strcmp(x->kind, "delete") && !strcmp(x->detail, "new");
   if (!strcmp(x->detail, "new")) return 1;
@@ -237,16 +247,83 @@ static void stop(pid_t p, const char *k, const char *a, const char *b) {
   for (int r = 0; r < 3; r++) for (int i = 0; i < MAX; i++) if (t[i]) kill(t[i]->pid, SIGKILL);
   fputs("END\n", out); fflush(out); while (waitpid(-1, NULL, __WALL) > 0 || errno == EINTR) ; exit(99);
 }
+/* ---- the wall (v0.5): four layers, all set by the program itself just before it starts, and none can be taken off again. If one cannot be made, nothing runs ---- */
+static void nowall(const char *why) { fprintf(stderr, "no wall here: %s (%s)\n", why, strerror(errno)); _exit(126); }
+static void tell(const char *f, const char *w) { int fd = open(f, O_WRONLY | O_CLOEXEC); if (fd < 0 || write(fd, w, strlen(w)) != (ssize_t)strlen(w)) nowall(f); close(fd); }
+/* 1. a closed space: the whole disk read-only except the folder (so no rights, times or anything else outside it can change), no network, no shared memory with other programs */
+static void space(void) {
+  char w[64]; unsigned u = getuid(), g = getgid(); struct { unsigned long long set, clr, prop, ns; } ro = {1, 0, 0, 0}, rw = {0, 1, 0, 0};
+  if (unshare(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC)) nowall("closed space");
+  tell("/proc/self/setgroups", "deny"); sprintf(w, "%u %u 1", u, u); tell("/proc/self/uid_map", w); sprintf(w, "%u %u 1", g, g); tell("/proc/self/gid_map", w);
+  if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) || mount(root, root, NULL, MS_BIND | MS_REC, NULL)) nowall("folder");
+  if (syscall(SYS_mount_setattr, AT_FDCWD, "/", 0x8000, &ro, sizeof ro)) nowall("read-only");
+  if (syscall(SYS_mount_setattr, AT_FDCWD, root, 0, &rw, sizeof rw)) nowall("folder open");
+  char at[PATH_MAX]; if (!getcwd(at, sizeof at) || chdir(at)) nowall("folder place");
+}
+/* 2. what it may read and write (Landlock) */
+static unsigned long rights; static int rules;
+static void may(const char *p, unsigned long can) {
+  struct __attribute__((packed)) { unsigned long can; int fd; } one; struct stat st; int fd = open(p, O_PATH | O_CLOEXEC); if (fd < 0) return;
+  if (!fstat(fd, &st) && !S_ISDIR(st.st_mode)) can &= 1 | 2 | 4 | 1 << 14 | 1 << 15;          /* a file has no "list" or "make" */
+  one.can = can & rights; one.fd = fd; if (one.can && syscall(445, rules, 1, &one, 0)) nowall("rule"); close(fd);
+}
+static void unesc(const char *s, char *to) { for (; *s; s++) if (s[0] == '\\' && s[1] == 'x' && s[2] && s[3]) { unsigned k; sscanf(s + 2, "%2x", &k); *to++ = k; s += 3; } else *to++ = *s; *to = 0; }
+static void lock(void) {
+  struct { unsigned long fs, net, scoped; } r = {0, 0, 0}; const unsigned long LOOK = 4 | 8, RUN = 1;
+  int v = syscall(444, NULL, 0, 1); if (v < 1) nowall("Landlock");
+  r.fs = 0x1fff; if (v >= 2) r.fs |= 1 << 13; if (v >= 3) r.fs |= 1 << 14; if (v >= 4) r.net = 3; if (v >= 5) r.fs |= 1 << 15; if (v >= 6) r.scoped = 3;          /* start, write, read, list, make, delete, move, empty, orders to devices; TCP; nameless sockets and signals to programs outside */
+  if (trial) r.fs &= ~LOOK;          /* the trial writes down what it reads and the verdict asks about it */
+  rights = r.fs; rules = syscall(444, &r, v >= 6 ? 24 : v >= 4 ? 16 : 8, 0); if (rules < 0) nowall("Landlock rules");
+  may(root, ~0UL); const char *D[] = {"/dev/null", "/dev/tty", 0}; for (int i = 0; D[i]; i++) may(D[i], 2 | 4 | 1 << 14 | 1 << 15);
+  const char *P[] = {"/usr", "/lib", "/lib64", "/bin", "/sbin", 0}; for (int i = 0; P[i]; i++) may(P[i], LOOK | RUN);
+  const char *R[] = {"/proc", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/fd", "/sys/devices/system/cpu", 0}; for (int i = 0; R[i]; i++) may(R[i], LOOK);
+  char w[PATH_MAX]; DIR *d = opendir("/etc"); struct dirent *e;          /* the settings of the system, without the places of keys and passwords */
+  while (d && (e = readdir(d))) { const char *n = e->d_name, *N[] = {".", "..", "ssh", "ssl", "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "security", "wireguard", "NetworkManager", "cups", "ppp", "openvpn", "krb5.keytab", 0}; int no = 0; for (int i = 0; N[i]; i++) no |= !strcmp(n, N[i]); if (!no) { snprintf(w, sizeof w, "/etc/%s", n); may(w, LOOK); } }
+  if (d) closedir(d);
+  may("/etc/ssl/certs", LOOK); may("/etc/ssl/openssl.cnf", LOOK);
+  snprintf(w, sizeof w, "%s", place); char *c = strrchr(w, '/'); if (c && c != w) { *c = 0; d = opendir(w); while (d && (e = readdir(d))) if (!strncmp(e->d_name, "snippet.", 8)) { snprintf(c, sizeof w - (c - w), "/%s", e->d_name); may(w, 4 | RUN); } if (d) closedir(d); }          /* only the program itself, not what lies beside it */
+  const char *h = getenv("HOME"); if (h && h[0] == '/') { snprintf(w, sizeof w, "%s/.local/lib", h); d = opendir(w); while (d && (e = readdir(d))) if (!strncmp(e->d_name, "python", 6)) { snprintf(w, sizeof w, "%s/.local/lib/%s", h, e->d_name); may(w, LOOK); } if (d) closedir(d); }
+  for (int i = 0; i < oks; i++) if (!strcmp(ok[i], "only-the-folder\t\t")) return;          /* allowed by WillGate, no person said yes to reading elsewhere */
+  for (int i = 0; i < oks; i++) {          /* constant watch: exactly what the trial read (a person said yes to it, or it was clean) */
+    char k[PATH_MAX * 4 + 8]; int list = !strncmp(ok[i], "list\t", 5); if (!list && strncmp(ok[i], "read\t", 5) || strlen(ok[i]) >= sizeof k) continue;
+    strcpy(k, ok[i] + 5); char *z = strchr(k, '\t'); if (z) *z = 0; if (strlen(k) >= sizeof w) continue; unesc(k, w); struct stat st; if (w[0] != '/' || under(w, root) || lstat(w, &st)) continue;
+    may(w, S_ISDIR(st.st_mode) ? 8 : 4);
+  }
+}
+/* 3. a filter on system calls. EACCES = refused, the program sees an ordinary error. clone3 cannot be looked into: "not there", and every program then uses clone */
+static void filter(void) {
+  static struct sock_filter f[400]; int n = 0;
+#define S(c, k) f[n++] = (struct sock_filter)BPF_STMT(c, k)
+#define J(c, k, a, b) f[n++] = (struct sock_filter)BPF_JUMP(c, k, a, b)
+#define NO(e) S(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (e))
+#define ARG(i) S(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[i]))
+#define NR S(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr))
+  S(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)); J(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0); S(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  NR; J(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1); S(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  const int B[] = {SYS_socket, SYS_io_uring_setup, SYS_io_uring_enter, SYS_io_uring_register, SYS_ptrace, SYS_process_vm_readv, SYS_process_vm_writev, SYS_mount, SYS_umount2, SYS_chroot, SYS_pivot_root, SYS_unshare, SYS_setns, SYS_bpf, SYS_pidfd_getfd, SYS_pidfd_send_signal, SYS_open_by_handle_at, SYS_userfaultfd, SYS_perf_event_open, SYS_init_module, SYS_finit_module, SYS_delete_module, SYS_kexec_load, SYS_kexec_file_load, SYS_keyctl, SYS_add_key, SYS_request_key, SYS_move_mount, SYS_fsopen, SYS_fsconfig, SYS_fsmount, SYS_fspick, SYS_open_tree, SYS_mount_setattr, SYS_swapon, SYS_swapoff, SYS_reboot, SYS_acct, SYS_quotactl, SYS_syslog, SYS_settimeofday, SYS_clock_settime, SYS_adjtimex, SYS_sethostname, SYS_setdomainname, SYS_iopl, SYS_ioperm, SYS_personality};
+  for (unsigned i = 0; i < sizeof B / sizeof *B; i++) { J(BPF_JMP | BPF_JEQ | BPF_K, B[i], 0, 1); NO(EACCES); }
+  J(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone3, 0, 1); NO(ENOSYS);
+  J(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone, 0, 4); ARG(0); J(BPF_JMP | BPF_JSET | BPF_K, 0x7E020000 | 0x00800000, 0, 1); NO(EACCES); NR;          /* no closed space of its own, no child that cannot be followed */
+  J(BPF_JMP | BPF_JEQ | BPF_K, SYS_ioctl, 0, 5); ARG(1); J(BPF_JMP | BPF_JEQ | BPF_K, 0x5412, 1, 0); J(BPF_JMP | BPF_JEQ | BPF_K, 0x541C, 0, 1); NO(EACCES); NR;          /* typing into your terminal */
+  S(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  struct sock_fprog p = {n, f}; if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &p)) nowall("filter");
+}
+/* 4. limits, so that one program cannot take the whole computer */
+static void limits4(void) {
+  struct { int what; unsigned long most; } L[] = {{RLIMIT_CORE, 0}, {RLIMIT_FSIZE, 1UL << 30}, {RLIMIT_DATA, 4UL << 30}, {RLIMIT_NPROC, 256}};
+  unsigned long half = (unsigned long)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE) / 2; if (half < L[2].most) L[2].most = half;
+  for (int i = 0; i < 4; i++) { struct rlimit r; if (getrlimit(L[i].what, &r)) nowall("limit"); if (r.rlim_max == RLIM_INFINITY || r.rlim_max > L[i].most) r.rlim_max = L[i].most; if (r.rlim_cur == RLIM_INFINITY || r.rlim_cur > r.rlim_max) r.rlim_cur = r.rlim_max; if (setrlimit(L[i].what, &r)) nowall("limit"); }
+}
 static void wall(void) {
-  struct { unsigned long fs, net, scoped; } r = {0, 0, 0}; struct __attribute__((packed)) { unsigned long can; int fd; } one;
-  int v = syscall(444, NULL, 0, 1); if (v < 1) { fputs("no wall here\n", stderr); _exit(126); }
-  r.fs = 0x1ff2 & ~0xCUL; if (v >= 2) r.fs |= 1 << 13; if (v >= 3) r.fs |= 1 << 14; if (v >= 4) r.net = 3; if (v >= 5) r.fs |= 1 << 15; if (v >= 6) r.scoped = 3;          /* write, make, delete, move, empty, orders to devices; TCP; nameless sockets and signals to programs outside */
-  int s = syscall(444, &r, v >= 6 ? 24 : v >= 4 ? 16 : 8, 0); if (s < 0) _exit(126);
-  const char *P[] = {root, "/dev/null", "/dev/tty"};
-  for (int i = 0; i < 3; i++) { int fd = open(P[i], O_PATH | O_CLOEXEC); if (fd < 0) continue; one.can = i ? r.fs & (2 | 1 << 14 | 1 << 15) : r.fs; one.fd = fd; if (syscall(445, s, 1, &one, 0)) _exit(126); close(fd); }
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || syscall(446, s, 0)) _exit(126); close(s);
+  space(); lock();
+  for (int i = 0; i < 64; i++) prctl(PR_CAPBSET_DROP, i, 0, 0, 0);
+  if (prctl(PR_SET_SECUREBITS, 0x2f, 0, 0, 0)) nowall("rights");          /* being "root" inside the closed space gives nothing back */
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || syscall(446, rules, 0)) nowall("Landlock on"); close(rules);
+  struct { unsigned v; int pid; } h = {0x20080522, 0}; unsigned z[6] = {0}; if (syscall(SYS_capset, &h, z)) nowall("rights off");
+  limits4(); filter();
 }
 static void leave(struct T *x, struct __ptrace_syscall_info *i) {
+  if (x->starts) { x->starts = 0; if (i->exit.is_error && (i->exit.rval == -EACCES || i->exit.rval == -EPERM)) line(x->pid, "run", "program-refused", x->a, ""); return; }          /* it wanted to start this, and the wall or the rights said no */
   if (!x->wait) return;
   x->wait = 0; long r = i->exit.rval;
   if (i->exit.is_error && !x->always && (r == -ENOENT || r == -EEXIST || r == -ENOTDIR || r == -EISDIR || r == -ENOTEMPTY || r == -EINVAL || r == -ELOOP)) return;          /* nothing was there: nothing happened */
@@ -257,7 +334,7 @@ static void leave(struct T *x, struct __ptrace_syscall_info *i) {
 }
 int main(int n, char **v) {
   if (n < 3) return 2;
-  if (!strcmp(v[1], "-o")) { if (n < 5) return 2; root = v[2]; FILE *f = fopen(v[3], "we"); if (!f) return 2; fputs("END\n", f); fclose(f); wall(); execvp(v[4], v + 4); return 127; }
+  if (!strcmp(v[1], "-o")) { if (n < 5) return 2; root = v[2]; place = v[3]; FILE *f = fopen(v[3], "we"); if (!f) return 2; fputs("END\n", f); fclose(f); wall(); execvp(v[4], v + 4); return 127; }
   if (!strcmp(v[1], "-t")) { if (n < 5) return 2; trial = 1; root = v[2]; v += 2; n -= 2; }
   if (!strcmp(v[1], "-f")) { if (n < 5) return 2; follow = 1; root = v[2]; v += 2; n -= 2; }
   if (!strcmp(v[1], "-w")) {
@@ -281,7 +358,7 @@ int main(int n, char **v) {
       sig = 0;
     } else if (ev == PTRACE_EVENT_EXEC) {
       char w[64], e[PATH_MAX], a[2000]; sprintf(w, "/proc/%d/exe", p); ssize_t k = readlink(w, e, sizeof e - 1); e[k < 0 ? 0 : k] = 0; sprintf(w, "/proc/%d/cmdline", p); int f = open(w, O_RDONLY | O_CLOEXEC); k = f < 0 ? 0 : read(f, a, sizeof a - 1); if (f >= 0) close(f); if (k < 0) k = 0; a[k] = 0; for (int q = 0; q + 1 < k; q++) if (!a[q]) a[q] = '\n';
-      x->wait = 0; line(p, "run", "program", e, a); if (follow && launched && ((!under(e, "/usr/") && !under(e, "/bin/")) || starts(p, e, x->a))) stop(p, "run", x->a[0] ? x->a : e, ""); launched = 1; if (live && !listed("run", e, "")) stop(p, "run", e, a); sig = 0;
+      x->wait = x->starts = 0; line(p, "run", "program", e, a); if (follow && launched && ((!under(e, "/usr/") && !under(e, "/bin/")) || starts(p, e, x->a))) stop(p, "run", x->a[0] ? x->a : e, ""); launched = 1; if (live && !listed("run", e, "")) stop(p, "run", e, a); sig = 0;
     } else if (ev) { unsigned long kid = 0; ptrace(PTRACE_GETEVENTMSG, p, 0, &kid); struct T *y = get(kid, 1); if (live && !y) stop(p, "lost", "too-many", ""); sig = 0; }
     else if (sig == SIGSTOP && !x->started) { x->started = 1; sig = 0; }
     ptrace(PTRACE_SYSCALL, p, 0, sig);

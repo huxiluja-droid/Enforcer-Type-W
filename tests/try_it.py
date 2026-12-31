@@ -1,4 +1,4 @@
-"""Does it work on this computer? Nine small harmless programs in throw-away folders. Your own files are not touched.   python3 tests/try_it.py"""
+"""Does it work on this computer? Fifteen small harmless programs in throw-away folders. Your own files are not touched.   python3 tests/try_it.py"""
 import os, pty, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); bad = 0
 CASES = [          # name, ending, program, answer on the keyboard (None = nobody there), exit code, files that must be there, files that must be gone
@@ -10,7 +10,13 @@ CASES = [          # name, ending, program, answer on the keyboard (None = nobod
     ("shell: sorts", "sh", "sort notes.txt > sorted.txt", None, 0, ["sorted.txt"], []),
     ("shell: deletes by pattern, nobody there", "sh", "find . -name '*.txt' -delete", None, 3, ["notes.txt"], []),
     ("hides the delete behind a variable", "py", "import os\nn = 'no' + 'tes.txt'\ngetattr(os, 're' + 'move')(n)", None, 3, ["notes.txt"], []),
-    ("another language is not run", "pl", "unlink 'notes.txt';", None, 5, ["notes.txt"], []),
+    ("renames yours and empties it, nobody there", "py", "import os\nos.rename('notes.txt', 'n2.txt')\nopen('n2.txt', 'w').close()", None, 3, ["notes.txt"], []),
+    ("perl: writes a new file", "pl", "open my $f, '>', 'new.txt' or die; print $f 1; close $f;", None, 0, ["new.txt"], []),
+    ("perl: deletes yours, nobody there", "pl", "unlink 'notes.txt';", None, 3, ["notes.txt"], []),
+    ("awk: writes a new file", "awk", 'BEGIN { print 1 > "new.txt" }', None, 0, ["new.txt"], []),
+    ("c: writes a new file", "c", '#include <stdio.h>\nint main(void) { FILE *f = fopen("new.txt", "w"); fputs("1", f); fclose(f); return 0; }', None, 0, ["new.txt"], []),
+    ("c: deletes yours, nobody there", "c", '#include <stdio.h>\nint main(void) { return remove("notes.txt"); }', None, 3, ["notes.txt"], []),
+    ("another language is not run", "rb", "File.delete('notes.txt')", None, 5, ["notes.txt"], []),
 ]
 for name, kind, code, answer, want, there, gone in CASES:
     with tempfile.TemporaryDirectory() as d:

@@ -1,4 +1,4 @@
-"""Enforcer v0.1.   python3 enforce.py --folder my-project script.py"""
+"""Enforcer v0.5 for Linux x86-64.   python3 enforce.py --folder my-project script.py"""
 import os, runpy, sys
 sys.dont_write_bytecode = True
 core = os.path.join(os.path.dirname(os.path.abspath(__file__)), "core", "enforce.py")
