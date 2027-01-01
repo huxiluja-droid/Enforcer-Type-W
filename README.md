@@ -1,6 +1,6 @@
 # Enforcer (Type-W)
 
-**v0.5 for Linux x86-64**
+**v0.5 for Linux x86-64**. There is also a [version for Windows](https://github.com/huxiluja-droid/Enforcer-Type-W/releases/tag/v0.5), with its own README in the download.
 
 An AI agent wants to run a program on your computer. Enforcer reads it first. If it can't tell what the program does, it runs it on a throw-away copy of your folder, watches every step, and shows you what really happened before anything touches your files.
 
@@ -116,7 +116,7 @@ The Python and shell programs were written by people on Stack Overflow and simil
 
 ## What it can't do
 
-- It only works on Linux. It needs a computer that lets ordinary users make closed spaces, see [Try it](#try-it).
+- This version only works on Linux; Windows has its own download. It needs a computer that lets ordinary users make closed spaces, see [Try it](#try-it).
 - A program can behave on the copy and misbehave later, for example by waiting for a date. The watch should then stop it, but I can't promise that for every trick.
 - A program that needs the internet, or that works with threads, can't be tried, so it never runs.
 - An allowed program that needs more than 30 seconds on the copy gets only the wall and a lighter watch.
@@ -137,7 +137,7 @@ All of this is repaired in v0.5. The first one was found by sending more than 5,
 
 ## What comes next
 
-A Windows version is being tested. It will be its own release. After that: a wider emergency stop, more languages, and a way to follow where an instruction came from.
+A wider emergency stop, more languages, and a way to follow where an instruction came from.
 
 ## Licence
 
