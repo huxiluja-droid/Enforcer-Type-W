@@ -2,6 +2,13 @@
 
 **v0.5.1 for Linux x86-64**. There is also a [version for Windows](https://github.com/huxiluja-droid/Enforcer-Type-W/releases/tag/v0.5), with its own README in the download.
 
+> **Known holes in v0.5 and v0.5.1, closed in v0.8 (planned for 5 January 2027)**
+> - Linux: an unsure program can read your own files in `/srv` or `/tmp/bin`, and the words other programs were started with, without this being mentioned.
+> - Linux: a C program can pull in a file from outside the folder while it is being built.
+> - Linux: a `gcc` that comes first in your search path is used, also one from the project. Windows: the same for a `wsb.exe` in the folder you stand in, if Windows Sandbox is switched on.
+>
+> Until then: don't run C programs you don't trust, and start the Enforcer from a folder of your own, not from inside the project.
+
 An AI agent wants to run a program on your computer. Enforcer reads it first. If it can't tell what the program does, it runs it on a throw-away copy of your folder, watches every step, and shows you what really happened before anything touches your files.
 
 This is an early prototype for Linux on x86-64 computers, for demo use. No independent expert has looked at it. Please don't protect a real system with it.
