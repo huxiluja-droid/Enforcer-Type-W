@@ -8,7 +8,7 @@
 4. Not clean: you see what it did and why, and only you can say yes. That yes holds for this program and these files as they are now, and it still runs under watch.
 Before every real run the old version of your files is put aside, outside the folder, where the program cannot write (user, 28 Dec). What did not change is thrown away again. Too big to copy = it asks.
 No person at the keyboard = no. Exit codes: 0 done, 3 not allowed, 4 stopped (by the watch, or it took too long), 5 could not be tried."""
-import argparse, hashlib, os, re, shutil, signal, stat, subprocess, sys, tempfile, time
+import argparse, builtins, hashlib, os, re, shutil, signal, stat, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.dont_write_bytecode = True; sys.path.insert(0, HERE)
 import fits, second, trial_run as T
 KINDS = {".py": "py", ".sh": "sh", ".pl": "pl", ".awk": "awk", ".c": "c"}; OTHER = {"pl": "perl", "awk": "awk", "c": "c"}          # WillGate does not read OTHER: those are always tried on a copy first
@@ -16,6 +16,15 @@ MOST_FILES, MOST_BYTES, TRIAL_S, REAL_S, MOST_KEPT = 5000, 200 << 20, 30, 600, 2
 
 
 class Cannot(Exception): pass
+
+
+def plain(t):
+    """What a program says or how it names a file must not be able to paint over our own lines (v0.5.1; the Windows version already had this)"""
+    return re.sub("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]", "?", str(t))
+
+
+def print(*A, **k): builtins.print(*map(plain, A), **k)
+def one_line(n): return n.replace("\n", "?")
 
 
 def quiet(f):
@@ -139,7 +148,7 @@ def undo(root, person):
     if not S: print("Nothing to put back."); return 0
     kept = S[-1]; names = other(kept, root)
     if not names: print("Nothing to put back: these files are the same as before."); return 0
-    print("These go back to how they were before the last run:"); print("\n".join("  " + n for n in names[:40])); len(names) > 40 and print(f"  and {len(names) - 40} more")
+    print("These go back to how they were before the last run:"); print("\n".join("  " + one_line(n) for n in names[:40])); len(names) > 40 and print(f"  and {len(names) - 40} more")
     if not person("Put them back?"): print("Nothing changed."); return 3
     now = put_aside(root); bad = []          # so that putting back can be undone as well
     for n in names:
@@ -249,7 +258,7 @@ def main(argv=None, person=ask):
                 try: lost = vanished(before, look(copy))
                 except (Cannot, OSError): lost = ["(the copy could not be compared)"]
                 if lost:
-                    print("WillGate allowed this program, but on the copy these files of yours were gone afterwards, with their content:", ", ".join(lost[:10]))
+                    print("WillGate allowed this program, but on the copy these files of yours were gone afterwards, with their content:", ", ".join(map(one_line, lost[:10])))
                     if not person("Run it for real, under watch?"): settle(kept, root, False); print("Not run."); return 3
                 if late:          # v0.5.1: it could be waiting until nobody compares any more. In v0.5 it went on by itself
                     print(f"WillGate allowed this program, but it was not finished after {TRIAL_S} seconds on the copy, so nobody can say what it does after that.")
@@ -272,7 +281,7 @@ def main(argv=None, person=ask):
         v = T.verdict(S, set(before))
         if cut and v == "keep": v = "ask: it wanted something outside the copy"
         lost = vanished(before, after)
-        if v == "keep" and lost: v = "ask: a file of yours is gone afterwards, with its content (renamed and overwritten): " + ", ".join(lost[:5])
+        if v == "keep" and lost: v = "ask: a file of yours is gone afterwards, with its content (renamed and overwritten): " + ", ".join(map(one_line, lost[:5]))
         if v == "keep" and kind not in OTHER: v = second_look(work, code, "python" if kind == "py" else "shell", S, set(before))
         note = ""
         if v == "keep" and kind in OTHER:

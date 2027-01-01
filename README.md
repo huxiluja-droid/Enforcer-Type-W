@@ -109,7 +109,7 @@ The part that looks for passwords was tested on 500 files nobody had read. It fo
 
 | Other tests | Result |
 |---|---|
-| The whole command, start to finish, with undo and backups (v0.5.1) | 93 of 93 cases right |
+| The whole command, start to finish, with undo and backups (v0.5.1) | 94 of 94 cases right |
 | The wall by itself, including UDP, reading outside and changing rights outside | 38 of 38 checks right |
 | Last rehearsal: 2,104 risky programs that also helped to find the gaps | 0 started without a question |
 | Harmless programs behind the new wall that behave the same as before | 811 of 811 |
