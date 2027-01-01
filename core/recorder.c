@@ -213,10 +213,12 @@ static void done(struct T *x) {          /* the step really happened */
     if (mine) bear(x->b);
   }
 }
+/* v0.5.1: rights and times belong to the file, not to the name: a link it made itself, or a second name, can stand for a file of yours */
+static int itsown(const char *a) { char w[PATH_MAX]; struct stat s; return isborn(a) && realpath(a, w) && isborn(w) && !stat(w, &s) && (S_ISDIR(s.st_mode) || s.st_nlink == 1); }
 static int serious(struct T *x) {
   if (calm(x)) return 0;
   if (!strcmp(x->kind, "net") || !strcmp(x->kind, "lost")) return 1;
-  if (!strcmp(x->kind, "settings")) return !isborn(x->a);
+  if (!strcmp(x->kind, "settings")) return !itsown(x->a);
   if (!strcmp(x->kind, "delete")) return !isborn(x->a);
   if (!strcmp(x->kind, "move")) return strncmp(x->detail, "new", 3) && !isborn(x->b) && !isborn(x->a) && strcmp(x->a, x->b);          /* one of your files over another. Its own new file over yours = writing to it (sed -i works like that); the old version is kept by enforce.py */
   if (!strcmp(x->kind, "read") || !strcmp(x->kind, "list")) {

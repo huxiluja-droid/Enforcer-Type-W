@@ -102,8 +102,8 @@ def put_aside(root):
 
 
 def other(kept, root, names=None):
-    """The files in this set that are different in your folder now, or gone from it."""
-    now = look(root); return sorted(k for k, v in look(kept).items() if v[0] != "folder" and now.get(k, ("",) * 3)[:2] != v[:2] and (names is None or k in names))
+    """The files in this set that are different in your folder now (since v0.5.1 also their rights), or gone from it."""
+    now = look(root); return sorted(k for k, v in look(kept).items() if v[0] != "folder" and now.get(k, ("",) * 3) != v and (names is None or k in names))
 
 
 def settle(kept, root, tell=True):
@@ -172,6 +172,11 @@ def start(work, mode, root, code, kind, words, seconds, show):
     L = open(trace, encoding="utf-8", errors="replace").read().split("\n") if os.path.exists(trace) else []
     if not late and L and not any("\trun\t" in l for l in L): raise Cannot("the wall could not be made on this computer, so the program did not start")
     return [l for l in L if l], p.returncode, late
+
+
+def apart(lines, root):
+    """v0.5.1. Without the steps that were refused on the copy but would be inside your real folder (through a link to the whole name of the folder): on the copy nobody saw what they do, so for real they are not allowed"""
+    inside = lambda p: p == root or p.startswith(root + "/"); return [l for l in lines if not ((c := l.split("\t")) and len(c) == 5 and c[2].endswith("-refused") and c[1] not in ("read", "list") and (inside(c[3]) or inside(c[4])))]
 
 
 def rename(lines, a, b):
@@ -250,7 +255,7 @@ def main(argv=None, person=ask):
                     print(f"WillGate allowed this program, but it was not finished after {TRIAL_S} seconds on the copy, so nobody can say what it does after that.")
                     if not person("Run it for real, with only the lighter watch?"): settle(kept, root, False); print("Not run."); return 3
                 else:
-                    allow = os.path.join(work, "allow"); open(allow, "w", encoding="utf-8").write("\n".join(["only-the-folder\t\t", *T.allow_from(rename(L, copy, root), None)])); mode, how = ["-w", allow], "it may only do what it did on a copy"
+                    allow = os.path.join(work, "allow"); open(allow, "w", encoding="utf-8").write("\n".join(["only-the-folder\t\t", *T.allow_from(rename(apart(L, root), copy, root), None)])); mode, how = ["-w", allow], "it may only do what it did on a copy"
             print(f"OK by WillGate. Running it, inside the wall, {how}.", flush=True)
             try: R, c, late = start(work, mode, root, code, kind, [], REAL_S, True)
             finally: kept and settle(kept, root)
@@ -281,7 +286,7 @@ def main(argv=None, person=ask):
             if cut or late or any(s[0] == "lost" for s in S): print("The trial could not be finished or followed, so there is nothing to watch it against. Not run."); return 3          # a yes needs a full list of steps
             if not person("Run it for real, under watch?"): print("Not run."); return 3
         if look(root) != before: print("The folder changed since the trial. Not run; start again."); return 3
-        allow = os.path.join(work, "allow"); open(allow, "w", encoding="utf-8").write("\n".join(T.allow_from(rename(L, copy, root), None)))
+        allow = os.path.join(work, "allow"); open(allow, "w", encoding="utf-8").write("\n".join(T.allow_from(rename(apart(L, root), copy, root), None)))
         kept = put_aside(root); print("FLAGGED: running for real, under constant watch.", flush=True)
         try: R, c, late = start(work, ["-w", allow], root, code, kind, A.words, REAL_S, True)
         finally: settle(kept, root)

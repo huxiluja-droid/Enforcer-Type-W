@@ -8,7 +8,7 @@ This is an early prototype for Linux on x86-64 computers, for demo use. No indep
 
 **In its exam**, taken once on programs nobody had looked at, none of 414 risky programs was started without a question. That means at most 1.8% for Python and shell and 1.2% for Perl, awk and C, with 95% certainty. Of the harmless ones, 69% and 96% ran through without a question. The programs were ordinary ones, not written by attackers.
 
-**New in v0.5.1:** one hole closed that was still in v0.5, see [What was wrong in earlier versions](#what-was-wrong-in-earlier-versions). **If you use v0.5 or v0.1, please update.** The Windows version doesn't have these holes.
+**New in v0.5.1:** one hole and two weak spots closed that were still in v0.5, see [What was wrong in earlier versions](#what-was-wrong-in-earlier-versions). **If you use v0.5 or v0.1, please update.** The Windows version doesn't have these holes.
 
 **New in v0.5:** it reads Perl, awk and C too, it looks for passwords and keys in the files a program reads, and the wall around a program is much stronger.
 
@@ -85,13 +85,13 @@ It is a prototype, so be careful with it. This is what it does and doesn't do on
 - It runs programs you give it. Clean ones run for real in the folder you name, so start with a folder that you can lose.
 - It writes to that folder, to a temporary folder that it removes again, and to `~/enforcer-old-versions`, where your old files are kept.
 - It builds its recorder from `core/recorder.c` with gcc at every start. The only file here that isn't readable text is `core/fits.bin`: the numbers of the small network, no program.
-- The files in `core` are the ones that took the exam as v0.5, with one change: the repair of v0.5.1 in `core/enforce.py`. The first line of that file still calls itself a development version.
+- The files in `core` are the ones that took the exam as v0.5, with the repairs of v0.5.1 in `core/enforce.py` and `core/recorder.c`. The first line of that file still calls itself a development version.
 
 How to report a hole is in [SECURITY.md](SECURITY.md).
 
 ## Test results
 
-**The exam**, taken once on 31 December 2026 after the version was frozen, with 1,553 programs nobody had looked at. The exam was for v0.5. Version 0.5.1 adds one question and changes nothing else, so it didn't take the exam again:
+**The exam**, taken once on 31 December 2026 after the version was frozen, with 1,553 programs nobody had looked at. The exam was for v0.5. Version 0.5.1 only asks or stops in more cases, so it didn't take the exam again. In a rehearsal with 3,004 programs no risky one ran without a question, and all but one ended the same way as in v0.5. That one is a `sed -i` on two files, which every version stops or allows by chance:
 
 | Language | Risky ones started without a question | At most, with 95% certainty | Harmless ones that ran through |
 |---|---|---|---|
@@ -109,7 +109,7 @@ The part that looks for passwords was tested on 500 files nobody had read. It fo
 
 | Other tests | Result |
 |---|---|
-| The whole command, start to finish, with undo and backups (v0.5.1) | 87 of 87 cases right |
+| The whole command, start to finish, with undo and backups (v0.5.1) | 93 of 93 cases right |
 | The wall by itself, including UDP, reading outside and changing rights outside | 38 of 38 checks right |
 | Last rehearsal: 2,104 risky programs that also helped to find the gaps | 0 started without a question |
 | Harmless programs behind the new wall that behave the same as before | 811 of 811 |
@@ -132,6 +132,10 @@ The Python and shell programs were written by people on Stack Overflow and simil
 ## What was wrong in earlier versions
 
 **v0.5: waiting out the trial.** A program that WillGate allows gets 30 seconds on the copy. In v0.5, one that took longer went on for real under the lighter watch, without a question. There it could rename one of your files and then overwrite it, and the file was gone. In my tests the old version was in the backups every time. Found with the help of GPT-6, a few hours after the release. v0.5.1 asks first.
+
+**v0.5: rights through a link.** A program that WillGate allows could change the rights of one of your files through a link it had made itself, and undo didn't put the rights back. The contents were safe. v0.5.1 stops it, and undo brings rights back too.
+
+**v0.5: a write that was refused on the copy.** If your folder holds a link to its own full name, a write through it was refused on the copy but allowed for real. The old version was kept. v0.5.1 stops it.
 
 **v0.1:**
 
