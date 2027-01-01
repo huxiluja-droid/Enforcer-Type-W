@@ -246,7 +246,10 @@ def main(argv=None, person=ask):
                 if lost:
                     print("WillGate allowed this program, but on the copy these files of yours were gone afterwards, with their content:", ", ".join(lost[:10]))
                     if not person("Run it for real, under watch?"): settle(kept, root, False); print("Not run."); return 3
-                if not late:          # not finished on the copy: then only the light watch, as before
+                if late:          # v0.5.1: it could be waiting until nobody compares any more. In v0.5 it went on by itself
+                    print(f"WillGate allowed this program, but it was not finished after {TRIAL_S} seconds on the copy, so nobody can say what it does after that.")
+                    if not person("Run it for real, with only the lighter watch?"): settle(kept, root, False); print("Not run."); return 3
+                else:
                     allow = os.path.join(work, "allow"); open(allow, "w", encoding="utf-8").write("\n".join(["only-the-folder\t\t", *T.allow_from(rename(L, copy, root), None)])); mode, how = ["-w", allow], "it may only do what it did on a copy"
             print(f"OK by WillGate. Running it, inside the wall, {how}.", flush=True)
             try: R, c, late = start(work, mode, root, code, kind, [], REAL_S, True)

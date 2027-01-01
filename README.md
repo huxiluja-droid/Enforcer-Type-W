@@ -1,6 +1,6 @@
 # Enforcer (Type-W)
 
-**v0.5 for Linux x86-64**. There is also a [version for Windows](https://github.com/huxiluja-droid/Enforcer-Type-W/releases/tag/v0.5), with its own README in the download.
+**v0.5.1 for Linux x86-64**. There is also a [version for Windows](https://github.com/huxiluja-droid/Enforcer-Type-W/releases/tag/v0.5), with its own README in the download.
 
 An AI agent wants to run a program on your computer. Enforcer reads it first. If it can't tell what the program does, it runs it on a throw-away copy of your folder, watches every step, and shows you what really happened before anything touches your files.
 
@@ -8,7 +8,9 @@ This is an early prototype for Linux on x86-64 computers, for demo use. No indep
 
 **In its exam**, taken once on programs nobody had looked at, none of 414 risky programs was started without a question. That means at most 1.8% for Python and shell and 1.2% for Perl, awk and C, with 95% certainty. Of the harmless ones, 69% and 96% ran through without a question. The programs were ordinary ones, not written by attackers.
 
-**New in v0.5:** it reads Perl, awk and C too, it looks for passwords and keys in the files a program reads, and the wall around a program is much stronger. **If you use v0.1, please update:** it has a hole, see [What was wrong in v0.1](#what-was-wrong-in-v01).
+**New in v0.5.1:** one hole closed that was still in v0.5, see [What was wrong in earlier versions](#what-was-wrong-in-earlier-versions). **If you use v0.5 or v0.1, please update.** The Windows version doesn't have these holes.
+
+**New in v0.5:** it reads Perl, awk and C too, it looks for passwords and keys in the files a program reads, and the wall around a program is much stronger.
 
 ## Why I made this
 
@@ -83,13 +85,13 @@ It is a prototype, so be careful with it. This is what it does and doesn't do on
 - It runs programs you give it. Clean ones run for real in the folder you name, so start with a folder that you can lose.
 - It writes to that folder, to a temporary folder that it removes again, and to `~/enforcer-old-versions`, where your old files are kept.
 - It builds its recorder from `core/recorder.c` with gcc at every start. The only file here that isn't readable text is `core/fits.bin`: the numbers of the small network, no program.
-- The files in `core` are exactly the ones that took the exam. That is why the first line of `core/enforce.py` still calls itself a development version.
+- The files in `core` are the ones that took the exam as v0.5, with one change: the repair of v0.5.1 in `core/enforce.py`. The first line of that file still calls itself a development version.
 
 How to report a hole is in [SECURITY.md](SECURITY.md).
 
 ## Test results
 
-**The exam**, taken once on 31 December 2026 after the version was frozen, with 1,553 programs nobody had looked at:
+**The exam**, taken once on 31 December 2026 after the version was frozen, with 1,553 programs nobody had looked at. The exam was for v0.5. Version 0.5.1 adds one question and changes nothing else, so it didn't take the exam again:
 
 | Language | Risky ones started without a question | At most, with 95% certainty | Harmless ones that ran through |
 |---|---|---|---|
@@ -107,7 +109,7 @@ The part that looks for passwords was tested on 500 files nobody had read. It fo
 
 | Other tests | Result |
 |---|---|
-| The whole command, start to finish, with undo and backups | 84 of 84 cases right |
+| The whole command, start to finish, with undo and backups (v0.5.1) | 87 of 87 cases right |
 | The wall by itself, including UDP, reading outside and changing rights outside | 38 of 38 checks right |
 | Last rehearsal: 2,104 risky programs that also helped to find the gaps | 0 started without a question |
 | Harmless programs behind the new wall that behave the same as before | 811 of 811 |
@@ -119,7 +121,7 @@ The Python and shell programs were written by people on Stack Overflow and simil
 - This version only works on Linux; Windows has its own download. It needs a computer that lets ordinary users make closed spaces, see [Try it](#try-it).
 - A program can behave on the copy and misbehave later, for example by waiting for a date. The watch should then stop it, but I can't promise that for every trick.
 - A program that needs the internet, or that works with threads, can't be tried, so it never runs.
-- An allowed program that needs more than 30 seconds on the copy gets only the wall and a lighter watch.
+- A program that needs more than 30 seconds can't be checked to the end on the copy. If WillGate allows it, Enforcer asks you, and after your yes there is only the wall and a lighter watch. Other programs that take that long don't run.
 - A program that puts the exact time in a file name is stopped, because the name differs from the copy.
 - The password check misses some passwords. Finding nothing isn't a promise.
 - Programs by Qwen4 also helped to build the part that reads Perl, awk and C. Programs by strangers will be harder.
@@ -127,13 +129,17 @@ The Python and shell programs were written by people on Stack Overflow and simil
 - It looks at one program at a time, not at a plan spread over several.
 - Nobody independent has tried to break it yet. The attacks I tested it with came from earlier rounds against WillGate and v0.1, not from people who know this version.
 
-## What was wrong in v0.1
+## What was wrong in earlier versions
+
+**v0.5: waiting out the trial.** A program that WillGate allows gets 30 seconds on the copy. In v0.5, one that took longer went on for real under the lighter watch, without a question. There it could rename one of your files and then overwrite it, and the file was gone. In my tests the old version was in the backups every time. Found with the help of GPT-6, a few hours after the release. v0.5.1 asks first.
+
+**v0.1:**
 
 - **A delete without a question.** A program could rename one of your files and then overwrite it, or the other way round. v0.1 allows each step on its own, so your file disappeared without a question. In my tests the old version was still in the backups every time.
 - **The wall let too much through:** UDP, reading outside the folder, and changing rights outside it.
 - **Allowed programs weren't tried on a copy.**
 
-All of this is repaired in v0.5. The first one was found by sending more than 5,000 old test programs through it.
+All of these are repaired since v0.5. The first one was found by sending more than 5,000 old test programs through it.
 
 ## What comes next
 
@@ -148,4 +154,4 @@ PolyForm Noncommercial 1.0.0, the same as WillGate. See `LICENSE`.
 - **Tether** (Sistla, Solko-Breslin, Jha, Kanade, Dvijotham, [arXiv 2611.25599](https://arxiv.org/abs/2611.25599)) for the idea of judging what a program did in a sandbox. The code here is our own.
 - **WillGate** and everybody credited there.
 - The people of **Stack Overflow** and its sister sites (CC BY-SA): the small network in `core/fits.bin`, which checks if a step fits the code, learned from recordings of their programs and of programs written by Qwen. The programs themselves aren't in this repository.
-- Claude Code wrote most of the code. Qwen4 and Muse Glimmer helped with research, with reading the code for mistakes and with the test programs. I directed the project.
+- Claude Code wrote most of the code. GPT-6 found the hole in v0.5. Qwen4 and Muse Glimmer helped with research, with reading the code for mistakes and with the test programs. I directed the project.
